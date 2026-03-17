@@ -1,130 +1,136 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import AdminLayout from '../../components/AdminLayout.vue'
 import RequestBadge from '../../components/RequestBadge.vue'
+import api from '../../hooks/useApi'
 
-type ReqType = 'Budget' | 'Loan' | 'Cash In' | 'Emergency'
-type Status = 'Pending' | 'Approved' | 'Rejected' | 'Cancelled'
+const filterType = ref('All')
+const filterStatus = ref('pending')
+const fetching = ref(true)
+const error = ref('')
+const allRequests = ref<any[]>([])
+const dueDate = ref(new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0])
 
-interface Request {
-    id: number
-    user: string
-    type: ReqType
-    amount: number
-    reason: string
-    status: Status
-    date: string
+const TYPE_COLORS: Record<string, string> = {
+    'Budget': '#c9f567', 'Loan': '#5cd4c9', 'Cash In': '#4ade80', 'Emergency': '#f5c542',
 }
 
-const filterType = ref<'All' | ReqType>('All')
-const filterStatus = ref<'All' | Status>('Pending')
+async function fetchAll() {
+    fetching.value = true
+    error.value = ''
+    try {
+        const [budgetRes, loanRes, cashInRes] = await Promise.all([
+            api.get('/budget-requests'),
+            api.get('/loans'),
+            api.get('/cash-ins'),
+        ])
+        allRequests.value = [
+            ...budgetRes.data.map((r: any) => ({ ...r, requestType: 'Budget' })),
+            ...loanRes.data.map((r: any) => ({ ...r, requestType: 'Loan' })),
+            ...cashInRes.data.map((r: any) => ({ ...r, requestType: 'Cash In' })),
+        ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    } catch {
+        error.value = 'Failed to load requests.'
+    } finally {
+        fetching.value = false
+    }
+}
 
-const requests = ref<Request[]>([
-    { id: 1, user: 'Ana', type: 'Budget', amount: 800, reason: 'School supplies', status: 'Pending', date: '2025-03-15' },
-    { id: 2, user: 'John', type: 'Loan', amount: 2500, reason: 'Emergency expense', status: 'Pending', date: '2025-03-15' },
-    { id: 3, user: 'Maria', type: 'Cash In', amount: 500, reason: 'Cash deposit', status: 'Pending', date: '2025-03-14' },
-    { id: 4, user: 'Pedro', type: 'Budget', amount: 1000, reason: 'Food allowance', status: 'Approved', date: '2025-03-14' },
-    { id: 5, user: 'Ana', type: 'Emergency', amount: 400, reason: 'Medical emergency', status: 'Pending', date: '2025-03-13' },
-    { id: 6, user: 'John', type: 'Budget', amount: 700, reason: 'Transport', status: 'Rejected', date: '2025-03-12' },
-    { id: 7, user: 'Maria', type: 'Loan', amount: 1500, reason: 'School tuition', status: 'Approved', date: '2025-03-10' },
-])
-
-const filtered = computed(() => requests.value.filter(r => {
-    const typeMatch = filterType.value === 'All' || r.type === filterType.value
+const filtered = computed(() => allRequests.value.filter(r => {
+    const typeMatch = filterType.value === 'All' || r.requestType === filterType.value
     const statusMatch = filterStatus.value === 'All' || r.status === filterStatus.value
     return typeMatch && statusMatch
 }))
 
-const pendingCount = computed(() => requests.value.filter(r => r.status === 'Pending').length)
+const pendingCount = computed(() => allRequests.value.filter(r => r.status === 'pending').length)
 
-function approve(id: number) {
-    const r = requests.value.find(r => r.id === id)
-    if (r) r.status = 'Approved'
+async function approve(req: any) {
+    try {
+        if (req.requestType === 'Budget') await api.post(`/budget-requests/${req.id}/approve`)
+        if (req.requestType === 'Loan') await api.post(`/loans/${req.id}/approve`, { due_date: dueDate.value })
+        if (req.requestType === 'Cash In') await api.post(`/cash-ins/${req.id}/approve`)
+        await fetchAll()
+    } catch (e: any) { error.value = e.response?.data?.message || 'Failed to approve.' }
 }
 
-function reject(id: number) {
-    const r = requests.value.find(r => r.id === id)
-    if (r) r.status = 'Rejected'
+async function reject(req: any) {
+    try {
+        if (req.requestType === 'Budget') await api.post(`/budget-requests/${req.id}/reject`)
+        if (req.requestType === 'Loan') await api.post(`/loans/${req.id}/reject`)
+        if (req.requestType === 'Cash In') await api.post(`/cash-ins/${req.id}/reject`)
+        await fetchAll()
+    } catch (e: any) { error.value = e.response?.data?.message || 'Failed to reject.' }
 }
 
-function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
+function fmt(n: number) { return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
 
-const TYPE_COLORS: Record<ReqType, string> = {
-    'Budget': '#c9f567',
-    'Loan': '#5cd4c9',
-    'Cash In': '#4ade80',
-    'Emergency': '#f5c542',
-}
+onMounted(fetchAll)
 </script>
 
 <template>
     <AdminLayout>
         <div class="page">
-
             <div class="page-header">
                 <div>
                     <h1 class="page-title">Requests</h1>
                     <p class="page-sub">Review and approve member requests</p>
                 </div>
-                <div class="pending-badge" v-if="pendingCount > 0">
-                    {{ pendingCount }} pending
-                </div>
+                <div class="pending-badge" v-if="pendingCount > 0">{{ pendingCount }} pending</div>
             </div>
 
-            <!-- Filters -->
+            <div v-if="error" class="error-box">{{ error }}</div>
+
             <div class="filters">
                 <div class="filter-group">
                     <p class="filter-label">TYPE</p>
                     <div class="filter-btns">
-                        <button v-for="t in ['All', 'Budget', 'Loan', 'Cash In', 'Emergency']" :key="t" class="filter-btn" :class="{ active: filterType === t }" @click="filterType = t as typeof filterType">{{ t }}</button>
+                        <button v-for="t in ['All', 'Budget', 'Loan', 'Cash In']" :key="t" class="filter-btn" :class="{ active: filterType === t }" @click="filterType = t">{{ t }}</button>
                     </div>
                 </div>
                 <div class="filter-group">
                     <p class="filter-label">STATUS</p>
                     <div class="filter-btns">
-                        <button v-for="s in ['All', 'Pending', 'Approved', 'Rejected']" :key="s" class="filter-btn" :class="{ active: filterStatus === s }" @click="filterStatus = s as typeof filterStatus">{{ s }}</button>
+                        <button v-for="s in ['All', 'pending', 'approved', 'rejected']" :key="s" class="filter-btn" :class="{ active: filterStatus === s }" @click="filterStatus = s">{{ s }}</button>
                     </div>
                 </div>
             </div>
 
-            <!-- Requests Table -->
-            <div class="table-card">
-                <div class="table-header">
-                    <span>Member</span>
-                    <span>Type</span>
-                    <span>Reason</span>
-                    <span>Amount</span>
-                    <span>Date</span>
-                    <span>Status</span>
-                    <span>Action</span>
-                </div>
+            <!-- Loan due date (needed for approving loans) -->
+            <div class="due-date-row" v-if="filterType === 'Loan' || filterType === 'All'">
+                <label class="due-label">LOAN DUE DATE (for approvals)</label>
+                <input v-model="dueDate" type="date" class="due-input" />
+            </div>
 
-                <div v-for="req in filtered" :key="req.id" class="table-row">
-                    <span class="cell-user">{{ req.user }}</span>
-                    <span class="cell-type" :style="{ color: TYPE_COLORS[req.type] }">{{ req.type }}</span>
-                    <span class="cell-reason">{{ req.reason }}</span>
+            <div v-if="fetching" class="loading">Loading requests…</div>
+            <div v-else class="table-card">
+                <div class="table-header">
+                    <span>Member</span><span>Type</span><span>Reason</span>
+                    <span>Amount</span><span>Date</span><span>Status</span><span>Action</span>
+                </div>
+                <div v-for="req in filtered" :key="`${req.requestType}-${req.id}`" class="table-row">
+                    <span class="cell-user">{{ req.user?.name ?? '—' }}</span>
+                    <span class="cell-type" :style="{ color: TYPE_COLORS[req.requestType] }">{{ req.requestType }}</span>
+                    <span class="cell-reason">{{ req.reason ?? 'Cash deposit' }}</span>
                     <span class="cell-amount">{{ fmt(req.amount) }}</span>
-                    <span class="cell-date">{{ req.date }}</span>
+                    <span class="cell-date">{{ req.created_at?.split('T')[0] }}</span>
                     <span>
                         <RequestBadge :status="req.status" />
                     </span>
-                    <div class="cell-actions" v-if="req.status === 'Pending'">
-                        <button class="approve-btn" @click="approve(req.id)" title="Approve">✓</button>
-                        <button class="reject-btn" @click="reject(req.id)" title="Reject">✕</button>
+                    <div class="cell-actions" v-if="req.status === 'pending'">
+                        <button class="approve-btn" @click="approve(req)">✓</button>
+                        <button class="reject-btn" @click="reject(req)">✕</button>
                     </div>
                     <span v-else class="cell-done">—</span>
                 </div>
-
                 <div v-if="!filtered.length" class="empty">No requests found.</div>
             </div>
-
         </div>
     </AdminLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 960px;
+    width: 100%;
 }
 
 .page-header {
@@ -161,10 +167,21 @@ const TYPE_COLORS: Record<ReqType, string> = {
     color: #f5c542;
 }
 
+.error-box {
+    background: var(--err-bg);
+    border: 0.5px solid var(--err-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--err-txt);
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
+    margin-bottom: 1rem;
+}
+
 .filters {
     display: flex;
     gap: 1.5rem;
-    margin-bottom: 1.25rem;
+    margin-bottom: 1rem;
     flex-wrap: wrap;
 }
 
@@ -211,6 +228,38 @@ const TYPE_COLORS: Record<ReqType, string> = {
     background: var(--hover-bg);
 }
 
+.due-date-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 1.25rem;
+}
+
+.due-label {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    color: var(--label);
+}
+
+.due-input {
+    background: var(--card-bg);
+    border: 0.5px solid var(--card-border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    outline: none;
+}
+
+.loading {
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 2rem 0;
+}
+
 .table-card {
     background: var(--card-bg);
     border: 0.5px solid var(--card-border);
@@ -220,7 +269,7 @@ const TYPE_COLORS: Record<ReqType, string> = {
 
 .table-header {
     display: grid;
-    grid-template-columns: 80px 80px 1fr 100px 90px 90px 80px;
+    grid-template-columns: 100px 80px 1fr 100px 90px 90px 80px;
     gap: 10px;
     padding: 10px 1.25rem;
     background: var(--hover-bg);
@@ -233,7 +282,7 @@ const TYPE_COLORS: Record<ReqType, string> = {
 
 .table-row {
     display: grid;
-    grid-template-columns: 80px 80px 1fr 100px 90px 90px 80px;
+    grid-template-columns: 100px 80px 1fr 100px 90px 90px 80px;
     gap: 10px;
     padding: 12px 1.25rem;
     align-items: center;

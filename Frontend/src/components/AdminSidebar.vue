@@ -97,7 +97,7 @@ function logout() {
 }
 
 .brand-role {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 9px;
     letter-spacing: 0.12em;
     color: var(--accent);
@@ -162,7 +162,7 @@ function logout() {
 }
 
 .user-role {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 9px;
     letter-spacing: 0.1em;
     color: var(--text-muted);

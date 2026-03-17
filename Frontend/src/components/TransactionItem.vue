@@ -64,14 +64,14 @@ function fmt(n: number) {
 }
 
 .txn-meta {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 11px;
     color: var(--text-muted);
     margin: 0;
 }
 
 .txn-amount {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 13px;
     font-weight: 500;
 }

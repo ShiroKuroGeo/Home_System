@@ -1,55 +1,80 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import UserLayout from '../../components/UserLayout.vue'
 import RequestBadge from '../../components/RequestBadge.vue'
+import api from '../../hooks/useApi'
 
-const tomax = ref(10000)
+const tomax = ref(0)
 const maxRequest = computed(() => tomax.value * 0.10)
 const amount = ref<number | null>(null)
 const reason = ref('')
 const loading = ref(false)
+const fetching = ref(true)
 const submitted = ref(false)
 const error = ref('')
-
-// Mock previous requests
-const requests = ref([
-    { id: 1, amount: 800, reason: 'School supplies', status: 'Approved', date: '2025-03-10' },
-    { id: 2, amount: 1000, reason: 'Medicine', status: 'Pending', date: '2025-03-15' },
-    { id: 3, amount: 500, reason: 'Food allowance', status: 'Rejected', date: '2025-03-08' },
-])
+const requests = ref<any[]>([])
 
 function fmt(n: number) {
-    return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 })
+    return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 })
 }
 
-function submit() {
+async function fetchData() {
+    fetching.value = true
+    try {
+        const [tomaxRes, reqRes] = await Promise.all([
+            api.get('/tomax'),
+            api.get('/budget-requests'),
+        ])
+        tomax.value = tomaxRes.data.amount
+        requests.value = reqRes.data
+    } catch {
+        error.value = 'Failed to load data.'
+    } finally {
+        fetching.value = false
+    }
+}
+
+async function submit() {
     error.value = ''
     if (!amount.value || amount.value <= 0) { error.value = 'Please enter a valid amount.'; return }
     if (amount.value > maxRequest.value) { error.value = `Maximum request is ${fmt(maxRequest.value)} (10% of Tomax).`; return }
-    if (!reason.value.trim()) { error.value = 'Please enter a reason for your request.'; return }
+    if (!reason.value.trim()) { error.value = 'Please enter a reason.'; return }
 
     loading.value = true
-    setTimeout(() => {
-        requests.value.unshift({ id: Date.now(), amount: amount.value!, reason: reason.value, status: 'Pending', date: new Date().toLocaleDateString('en-CA') })
+    try {
+        await api.post('/budget-requests', { amount: amount.value, reason: reason.value })
         amount.value = null
         reason.value = ''
-        loading.value = false
         submitted.value = true
         setTimeout(() => submitted.value = false, 3000)
-    }, 800)
+        await fetchData()
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Failed to submit request.'
+    } finally {
+        loading.value = false
+    }
 }
+
+async function cancel(id: number) {
+    try {
+        await api.post(`/budget-requests/${id}/cancel`)
+        await fetchData()
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Failed to cancel.'
+    }
+}
+
+onMounted(fetchData)
 </script>
 
 <template>
     <UserLayout>
         <div class="page">
-
             <div class="page-header">
                 <h1 class="page-title">Budget Request</h1>
                 <p class="page-sub">Maximum request is 10% of Tomax</p>
             </div>
 
-            <!-- Limit Info -->
             <div class="info-bar">
                 <div class="info-item">
                     <p class="info-label">TOMAX</p>
@@ -62,57 +87,49 @@ function submit() {
                 </div>
             </div>
 
-            <!-- Success -->
-            <div v-if="submitted" class="success-box">
-                Budget request submitted! Waiting for admin approval.
-            </div>
+            <div v-if="submitted" class="success-box">Budget request submitted! Waiting for admin approval.</div>
 
-            <!-- Form -->
             <div class="card">
                 <p class="card-title">New Request</p>
-
                 <div v-if="error" class="error-box">{{ error }}</div>
-
                 <div class="field">
                     <label class="label">AMOUNT (₱)</label>
                     <input v-model="amount" class="input" type="number" :placeholder="`Max ${fmt(maxRequest)}`" :max="maxRequest" min="1" />
                 </div>
-
                 <div class="field">
                     <label class="label">REASON</label>
                     <textarea v-model="reason" class="input textarea" placeholder="What is this budget for?" rows="3" />
                 </div>
-
                 <button class="btn" @click="submit" :disabled="loading">
                     <span v-if="loading" class="spinner" />
                     {{ loading ? 'Submitting…' : 'Submit Request' }}
                 </button>
-
                 <p class="hint">One request per day · Cannot request while a request is pending</p>
             </div>
 
-            <!-- History -->
             <div class="section">
                 <p class="section-label">MY REQUESTS</p>
-                <div class="requests-list">
+                <div v-if="fetching" class="empty">Loading…</div>
+                <div v-else class="requests-list">
                     <div v-for="req in requests" :key="req.id" class="request-row">
                         <div class="req-info">
                             <p class="req-reason">{{ req.reason }}</p>
-                            <p class="req-date">{{ req.date }}</p>
+                            <p class="req-date">{{ req.created_at?.split('T')[0] }}</p>
                         </div>
                         <p class="req-amount">{{ fmt(req.amount) }}</p>
                         <RequestBadge :status="req.status" />
+                        <button v-if="req.status === 'pending'" class="cancel-btn" @click="cancel(req.id)">Cancel</button>
                     </div>
+                    <div v-if="!requests.length" class="empty">No requests yet.</div>
                 </div>
             </div>
-
         </div>
     </UserLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 640px;
+    width: 100%;
 }
 
 .page-header {
@@ -164,7 +181,6 @@ function submit() {
     font-weight: 800;
     color: var(--text);
     margin: 0;
-    letter-spacing: -0.03em;
 }
 
 .info-value.accent {
@@ -267,7 +283,7 @@ function submit() {
     margin-top: 4px;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
     background: var(--accent-hover);
 }
 
@@ -321,6 +337,7 @@ function submit() {
     gap: 12px;
     padding: 12px 1.25rem;
     border-bottom: 0.5px solid var(--card-border);
+    flex-wrap: wrap;
 }
 
 .request-row:last-child {
@@ -349,5 +366,24 @@ function submit() {
     font-size: 13px;
     font-weight: 500;
     color: var(--text);
+}
+
+.cancel-btn {
+    background: none;
+    border: 0.5px solid var(--danger);
+    border-radius: 6px;
+    padding: 4px 10px;
+    color: var(--danger);
+    font-size: 11px;
+    font-family: 'DM Mono', monospace;
+    cursor: pointer;
+}
+
+.empty {
+    padding: 1.5rem;
+    text-align: center;
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--text-muted);
 }
 </style>

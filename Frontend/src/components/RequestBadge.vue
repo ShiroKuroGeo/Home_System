@@ -9,7 +9,7 @@ defineProps<{ status: string }>()
 <style scoped>
 .badge {
     display: inline-block;
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 10px;
     letter-spacing: 0.08em;
     padding: 3px 10px;

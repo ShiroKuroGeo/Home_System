@@ -1,129 +1,154 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import UserLayout from '../../components/UserLayout.vue'
+import api from '../../hooks/useApi'
 
-const loanAmount = ref(3000)
-const interestRate = ref(0.05)
-const totalDue = computed(() => loanAmount.value * (1 + interestRate.value))
-const paidSoFar = ref(500)
-const remaining = computed(() => totalDue.value - paidSoFar.value)
-const progress = computed(() => Math.round((paidSoFar.value / totalDue.value) * 100))
-
-const payAmount = ref<number | null>(null)
+const loan = ref<any>(null)
+const payments = ref<any[]>([])
+const fetching = ref(true)
 const loading = ref(false)
 const submitted = ref(false)
 const error = ref('')
+const payAmount = ref<number | null>(null)
+const note = ref('')
 
-const paymentHistory = ref([
-    { id: 1, amount: 300, date: '2025-03-10', remaining: 2850 },
-    { id: 2, amount: 200, date: '2025-03-13', remaining: 2650 },
-])
+const remaining = computed(() => Number(loan.value?.remaining_balance ?? 0))
+const totalDue = computed(() => Number(loan.value?.total_due ?? 0))
+const totalPaid = computed(() => Number(loan.value?.total_paid ?? 0))
+const progress = computed(() => totalDue.value > 0 ? Math.round((totalPaid.value / totalDue.value) * 100) : 0)
 
-function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
+function fmt(n: number) { return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
 
-function pay() {
+async function fetchLoan() {
+    fetching.value = true
+    error.value = ''
+    try {
+        const res = await api.get('/loans/active')
+        loan.value = res.data
+        const pmtRes = await api.get(`/loans/${loan.value.id}/payments`)
+        payments.value = pmtRes.data
+    } catch (e: any) {
+        if (e.response?.status === 404) {
+            error.value = 'No active loan found.'
+        } else {
+            error.value = 'Failed to load loan.'
+        }
+    } finally {
+        fetching.value = false
+    }
+}
+
+async function pay() {
     error.value = ''
     if (!payAmount.value || payAmount.value <= 0) { error.value = 'Enter a valid payment amount.'; return }
     if (payAmount.value > remaining.value) { error.value = `Amount exceeds remaining balance of ${fmt(remaining.value)}.`; return }
 
     loading.value = true
-    setTimeout(() => {
-        paidSoFar.value += payAmount.value!
-        paymentHistory.value.unshift({ id: Date.now(), amount: payAmount.value!, date: new Date().toLocaleDateString('en-CA'), remaining: remaining.value })
+    try {
+        await api.post(`/loans/${loan.value.id}/payments`, { amount: payAmount.value, note: note.value })
         payAmount.value = null
-        loading.value = false
+        note.value = ''
         submitted.value = true
         setTimeout(() => submitted.value = false, 3000)
-    }, 800)
+        await fetchLoan()
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Payment failed.'
+    } finally {
+        loading.value = false
+    }
 }
 
 function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value) }
+
+onMounted(fetchLoan)
 </script>
 
 <template>
     <UserLayout>
         <div class="page">
-
             <div class="page-header">
                 <h1 class="page-title">Loan Payment</h1>
                 <p class="page-sub">Partial payments are allowed</p>
             </div>
 
-            <!-- Loan Overview -->
-            <div class="loan-overview">
-                <div class="loan-row">
-                    <div class="loan-stat">
-                        <p class="l-label">LOAN AMOUNT</p>
-                        <p class="l-val">{{ fmt(loanAmount) }}</p>
+            <div v-if="fetching" class="loading">Loading loan…</div>
+            <div v-else-if="!loan" class="error-box">{{ error }}</div>
+
+            <template v-else>
+                <div class="loan-overview">
+                    <div class="loan-row">
+                        <div class="loan-stat">
+                            <p class="l-label">LOAN AMOUNT</p>
+                            <p class="l-val">{{ fmt(loan.amount) }}</p>
+                        </div>
+                        <div class="loan-stat">
+                            <p class="l-label">INTEREST ({{ loan.interest_rate }}%)</p>
+                            <p class="l-val">{{ fmt(loan.interest_amount) }}</p>
+                        </div>
+                        <div class="loan-stat">
+                            <p class="l-label">TOTAL DUE</p>
+                            <p class="l-val accent">{{ fmt(totalDue) }}</p>
+                        </div>
                     </div>
-                    <div class="loan-stat">
-                        <p class="l-label">INTEREST (5%)</p>
-                        <p class="l-val">{{ fmt(loanAmount * interestRate) }}</p>
-                    </div>
-                    <div class="loan-stat">
-                        <p class="l-label">TOTAL DUE</p>
-                        <p class="l-val accent">{{ fmt(totalDue) }}</p>
+                    <div class="progress-section">
+                        <div class="progress-header">
+                            <span class="prog-label">PAID: {{ fmt(totalPaid) }}</span>
+                            <span class="prog-pct">{{ progress }}%</span>
+                            <span class="prog-label">REMAINING: {{ fmt(remaining) }}</span>
+                        </div>
+                        <div class="progress-bar">
+                            <div class="progress-fill" :style="{ width: progress + '%' }" />
+                        </div>
                     </div>
                 </div>
 
-                <div class="progress-section">
-                    <div class="progress-header">
-                        <span class="prog-label">PAID: {{ fmt(paidSoFar) }}</span>
-                        <span class="prog-pct">{{ progress }}%</span>
-                        <span class="prog-label">REMAINING: {{ fmt(remaining) }}</span>
-                    </div>
-                    <div class="progress-bar">
-                        <div class="progress-fill" :style="{ width: progress + '%' }" />
-                    </div>
-                </div>
-            </div>
-
-            <div v-if="submitted" class="success-box">Payment recorded successfully!</div>
-
-            <!-- Payment Form -->
-            <div class="card">
-                <p class="card-title">Make a Payment</p>
+                <div v-if="submitted" class="success-box">Payment recorded successfully!</div>
                 <div v-if="error" class="error-box">{{ error }}</div>
 
-                <!-- Quick pay -->
-                <p class="quick-label">QUICK AMOUNTS</p>
-                <div class="quick-grid">
-                    <button v-for="amt in [100, 200, 500, 1000]" :key="amt" class="quick-btn" @click="quickPay(amt)">{{ fmt(amt) }}</button>
-                    <button class="quick-btn full" @click="quickPay(remaining)">Pay Full</button>
-                </div>
-
-                <div class="field">
-                    <label class="label">CUSTOM AMOUNT (₱)</label>
-                    <input v-model="payAmount" class="input" type="number" :placeholder="`Max ${fmt(remaining)}`" :max="remaining" min="1" />
-                </div>
-
-                <button class="btn" @click="pay" :disabled="loading || remaining <= 0">
-                    <span v-if="loading" class="spinner" />
-                    {{ remaining <= 0 ? 'Loan fully paid!' : loading ? 'Processing…' : 'Submit Payment' }} </button>
-            </div>
-
-            <!-- Payment History -->
-            <div class="section">
-                <p class="section-label">PAYMENT HISTORY</p>
-                <div class="pay-list">
-                    <div v-for="p in paymentHistory" :key="p.id" class="pay-row">
-                        <div class="pay-info">
-                            <p class="pay-date">{{ p.date }}</p>
-                            <p class="pay-rem">Remaining after: {{ fmt(p.remaining) }}</p>
-                        </div>
-                        <p class="pay-amount">-{{ fmt(p.amount) }}</p>
+                <div class="card" v-if="remaining > 0">
+                    <p class="card-title">Make a Payment</p>
+                    <p class="quick-label">QUICK AMOUNTS</p>
+                    <div class="quick-grid">
+                        <button v-for="amt in [100, 200, 500, 1000]" :key="amt" class="quick-btn" @click="quickPay(amt)">{{ fmt(amt) }}</button>
+                        <button class="quick-btn full" @click="quickPay(remaining)">Pay Full</button>
                     </div>
-                    <div v-if="!paymentHistory.length" class="empty">No payments yet.</div>
+                    <div class="field">
+                        <label class="label">CUSTOM AMOUNT (₱)</label>
+                        <input v-model="payAmount" class="input" type="number" :placeholder="`Max ${fmt(remaining)}`" :max="remaining" min="1" />
+                    </div>
+                    <div class="field">
+                        <label class="label">NOTE (optional)</label>
+                        <input v-model="note" class="input" type="text" placeholder="e.g. Partial payment" />
+                    </div>
+                    <button class="btn" @click="pay" :disabled="loading">
+                        <span v-if="loading" class="spinner" />
+                        {{ loading ? 'Processing…' : 'Submit Payment' }}
+                    </button>
                 </div>
-            </div>
 
+                <div v-else class="fully-paid">Loan fully paid! 🎉</div>
+
+                <div class="section">
+                    <p class="section-label">PAYMENT HISTORY</p>
+                    <div class="pay-list">
+                        <div v-for="p in payments" :key="p.id" class="pay-row">
+                            <div class="pay-info">
+                                <p class="pay-date">{{ p.created_at?.split('T')[0] }}</p>
+                                <p class="pay-rem">{{ p.note || 'Payment' }} · Remaining after: {{ fmt(p.remaining_after) }}</p>
+                            </div>
+                            <p class="pay-amount">-{{ fmt(p.amount) }}</p>
+                        </div>
+                        <div v-if="!payments.length" class="empty">No payments yet.</div>
+                    </div>
+                </div>
+            </template>
         </div>
     </UserLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 640px;
+    width: 100%;
 }
 
 .page-header {
@@ -143,6 +168,35 @@ function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value
     font-size: 12px;
     color: var(--text-muted);
     margin: 0;
+}
+
+.loading {
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 2rem 0;
+}
+
+.error-box {
+    background: var(--err-bg);
+    border: 0.5px solid var(--err-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--err-txt);
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
+    margin-bottom: 1rem;
+}
+
+.success-box {
+    background: #0d2a14;
+    border: 0.5px solid #1a5c2a;
+    border-radius: 10px;
+    padding: 12px 16px;
+    color: #4ade80;
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    margin-bottom: 1.25rem;
 }
 
 .loan-overview {
@@ -173,15 +227,10 @@ function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value
     font-weight: 800;
     color: var(--text);
     margin: 0;
-    letter-spacing: -0.03em;
 }
 
 .l-val.accent {
     color: var(--danger);
-}
-
-.progress-section {
-    z-index: 100;
 }
 
 .progress-header {
@@ -215,28 +264,6 @@ function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value
     background: var(--accent);
     border-radius: 3px;
     transition: width 0.5s ease;
-}
-
-.success-box {
-    background: #0d2a14;
-    border: 0.5px solid #1a5c2a;
-    border-radius: 10px;
-    padding: 12px 16px;
-    color: #4ade80;
-    font-family: 'DM Mono', monospace;
-    font-size: 13px;
-    margin-bottom: 1.25rem;
-}
-
-.error-box {
-    background: var(--err-bg);
-    border: 0.5px solid var(--err-border);
-    border-radius: 10px;
-    padding: 12px 14px;
-    color: var(--err-txt);
-    font-size: 13px;
-    font-family: 'DM Mono', monospace;
-    margin-bottom: 14px;
 }
 
 .card {
@@ -278,7 +305,7 @@ function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value
     font-size: 12px;
     color: var(--text);
     cursor: pointer;
-    transition: border-color 0.15s, color 0.15s;
+    transition: border-color 0.15s;
 }
 
 .quick-btn:hover {
@@ -287,7 +314,6 @@ function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value
 }
 
 .quick-btn.full {
-    background: var(--hover-bg);
     border-color: var(--danger);
     color: var(--danger);
 }
@@ -321,10 +347,6 @@ function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value
 
 .input:focus {
     border-color: var(--input-focus);
-}
-
-.input::placeholder {
-    color: var(--placeholder);
 }
 
 .btn {
@@ -368,6 +390,18 @@ function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value
     to {
         transform: rotate(360deg);
     }
+}
+
+.fully-paid {
+    background: #0d2a14;
+    border: 0.5px solid #1a5c2a;
+    border-radius: 14px;
+    padding: 1.5rem;
+    text-align: center;
+    color: #4ade80;
+    font-size: 16px;
+    font-weight: 700;
+    margin-bottom: 1.5rem;
 }
 
 .section-label {
@@ -418,7 +452,7 @@ function quickPay(amt: number) { payAmount.value = Math.min(amt, remaining.value
 }
 
 .empty {
-    padding: 2rem;
+    padding: 1.5rem;
     text-align: center;
     font-family: 'DM Mono', monospace;
     font-size: 12px;

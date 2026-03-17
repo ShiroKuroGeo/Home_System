@@ -27,7 +27,7 @@ async function handleRegister() {
         const res = await api.post<AuthResponse>('/auth/register', { name: name.value, email: email.value, username: username.value, password: password.value, password_confirmation: confirmPassword.value, role: 'member' })
         console.log(res)
         auth.login(res.data.token, res.data.user.username)
-        router.push({ name: 'UserDashboard' })
+        router.push('/user/dashboard')
     } catch (err: unknown) {
         const e = err as { response?: { data?: { message?: string } } }
         error.value = e.response?.data?.message || 'Registration failed. Try again.'
@@ -154,7 +154,7 @@ async function handleRegister() {
 }
 
 .brand-sub {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 10px;
     letter-spacing: 0.15em;
     color: var(--text-muted);
@@ -174,7 +174,7 @@ async function handleRegister() {
     padding: 12px 14px;
     color: var(--err-txt);
     font-size: 13px;
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
 }
 
 .field {
@@ -184,7 +184,7 @@ async function handleRegister() {
 }
 
 .label {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 10px;
     letter-spacing: 0.1em;
     color: var(--label);
@@ -224,7 +224,7 @@ async function handleRegister() {
     background: none;
     border: none;
     color: var(--label);
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 10px;
     cursor: pointer;
     padding: 0;

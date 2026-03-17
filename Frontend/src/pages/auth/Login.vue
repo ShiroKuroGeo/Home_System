@@ -139,7 +139,7 @@ async function handleLogin() {
 }
 
 .brand-sub {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 10px;
     letter-spacing: 0.15em;
     color: var(--text-muted);
@@ -159,7 +159,7 @@ async function handleLogin() {
     padding: 12px 14px;
     color: var(--err-txt);
     font-size: 13px;
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     line-height: 1.5;
 }
 
@@ -170,7 +170,7 @@ async function handleLogin() {
 }
 
 .label {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 10px;
     letter-spacing: 0.1em;
     color: var(--label);
@@ -210,7 +210,7 @@ async function handleLogin() {
     background: none;
     border: none;
     color: var(--label);
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 10px;
     letter-spacing: 0.08em;
     cursor: pointer;

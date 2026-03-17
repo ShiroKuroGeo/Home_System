@@ -72,6 +72,7 @@ class CashInController extends Controller
 
             // Update Tomax
             $currentTomax = Tomax::current();
+            
             Tomax::create([
                 'amount' => $currentTomax + $cashIn->amount,
                 'previous_amount' => $currentTomax,

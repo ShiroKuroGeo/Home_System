@@ -1,60 +1,71 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import AdminLayout from '../../components/AdminLayout.vue'
-
-interface Member {
-    id: number
-    name: string
-    username: string
-    balance: number
-    totalCashIn: number
-    totalLoans: number
-    activeLoan: boolean
-    pendingRequests: number
-    joinDate: string
-}
+import api from '../../hooks/useApi'
 
 const search = ref('')
-
-const members = ref<Member[]>([
-    { id: 1, name: 'Ana Santos', username: 'ana', balance: 3200, totalCashIn: 5000, totalLoans: 2000, activeLoan: false, pendingRequests: 1, joinDate: '2025-01-01' },
-    { id: 2, name: 'John Reyes', username: 'john', balance: 1500, totalCashIn: 2000, totalLoans: 3000, activeLoan: true, pendingRequests: 2, joinDate: '2025-01-05' },
-    { id: 3, name: 'Maria Cruz', username: 'maria', balance: 4800, totalCashIn: 6000, totalLoans: 1500, activeLoan: true, pendingRequests: 0, joinDate: '2025-01-10' },
-    { id: 4, name: 'Pedro Bautista', username: 'pedro', balance: 900, totalCashIn: 1500, totalLoans: 0, activeLoan: false, pendingRequests: 0, joinDate: '2025-02-01' },
-    { id: 5, name: 'Rosa Flores', username: 'rosa', balance: 2100, totalCashIn: 3000, totalLoans: 500, activeLoan: false, pendingRequests: 1, joinDate: '2025-02-15' },
-])
-
-const filtered = computed(() =>
-    search.value.trim()
-        ? members.value.filter(m => m.name.toLowerCase().includes(search.value.toLowerCase()) || m.username.toLowerCase().includes(search.value.toLowerCase()))
-        : members.value
-)
-
-const totalBalance = computed(() => members.value.reduce((s, m) => s + m.balance, 0))
-
+const fetching = ref(true)
+const error = ref('')
+const members = ref<any[]>([])
 const editingId = ref<number | null>(null)
 const adjustment = ref<number>(0)
 const adjReason = ref('')
+const adjLoading = ref(false)
 
-function openAdjust(member: Member) {
+const filtered = computed(() =>
+    search.value.trim()
+        ? members.value.filter(m =>
+            m.name.toLowerCase().includes(search.value.toLowerCase()) ||
+            m.username.toLowerCase().includes(search.value.toLowerCase()))
+        : members.value
+)
+
+const totalBalance = computed(() => members.value.reduce((s, m) => s + Number(m.balance), 0))
+
+function fmt(n: number) { return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
+
+async function fetchMembers() {
+    fetching.value = true
+    error.value = ''
+    try {
+        const res = await api.get('/users')
+        members.value = res.data
+    } catch {
+        error.value = 'Failed to load members.'
+    } finally {
+        fetching.value = false
+    }
+}
+
+function openAdjust(member: any) {
     editingId.value = member.id
     adjustment.value = 0
     adjReason.value = ''
 }
 
-function saveAdjust() {
-    const m = members.value.find(m => m.id === editingId.value)
-    if (m && adjustment.value !== 0) m.balance += adjustment.value
-    editingId.value = null
+async function saveAdjust() {
+    if (!adjReason.value.trim()) { error.value = 'Please enter a reason.'; return }
+    adjLoading.value = true
+    try {
+        await api.post(`/users/${editingId.value}/adjust-balance`, {
+            amount: adjustment.value,
+            reason: adjReason.value,
+        })
+        editingId.value = null
+        await fetchMembers()
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Failed to adjust balance.'
+    } finally {
+        adjLoading.value = false
+    }
 }
 
-function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
+onMounted(fetchMembers)
 </script>
 
 <template>
     <AdminLayout>
         <div class="page">
-
             <div class="page-header">
                 <div>
                     <h1 class="page-title">Members</h1>
@@ -66,25 +77,26 @@ function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFrac
                 </div>
             </div>
 
-            <!-- Search -->
+            <div v-if="error" class="error-box">{{ error }}</div>
+
             <div class="search-wrap">
                 <input v-model="search" class="search-input" type="text" placeholder="Search member name or username…" />
             </div>
 
-            <!-- Members List -->
-            <div class="members-list">
+            <div v-if="fetching" class="loading">Loading members…</div>
+            <div v-else class="members-list">
                 <div v-for="member in filtered" :key="member.id" class="member-card">
                     <div class="member-top">
                         <div class="member-left">
-                            <div class="avatar">{{ member.name[0] }}</div>
+                            <div class="avatar">{{ member.name?.[0] ?? '?' }}</div>
                             <div>
                                 <p class="member-name">{{ member.name }}</p>
-                                <p class="member-meta">@{{ member.username }} · Joined {{ member.joinDate }}</p>
+                                <p class="member-meta">@{{ member.username }}</p>
                             </div>
                         </div>
                         <div class="member-badges">
-                            <span v-if="member.activeLoan" class="badge-loan">Active Loan</span>
-                            <span v-if="member.pendingRequests > 0" class="badge-pending">{{ member.pendingRequests }} Pending</span>
+                            <span v-if="member.active_loans_count > 0" class="badge-loan">Active Loan</span>
+                            <span v-if="member.pending_requests_count > 0" class="badge-pending">{{ member.pending_requests_count }} Pending</span>
                         </div>
                     </div>
 
@@ -94,17 +106,16 @@ function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFrac
                             <p class="mstat-val accent">{{ fmt(member.balance) }}</p>
                         </div>
                         <div class="mstat">
-                            <p class="mstat-label">TOTAL CASH IN</p>
-                            <p class="mstat-val">{{ fmt(member.totalCashIn) }}</p>
+                            <p class="mstat-label">ACTIVE LOANS</p>
+                            <p class="mstat-val" :style="{ color: member.active_loans_count > 0 ? 'var(--danger)' : 'var(--text)' }">{{ member.active_loans_count }}</p>
                         </div>
                         <div class="mstat">
-                            <p class="mstat-label">TOTAL LOANS</p>
-                            <p class="mstat-val" :style="{ color: member.totalLoans > 0 ? 'var(--danger)' : 'var(--text)' }">{{ fmt(member.totalLoans) }}</p>
+                            <p class="mstat-label">PENDING REQS</p>
+                            <p class="mstat-val">{{ member.pending_requests_count }}</p>
                         </div>
                         <button class="adjust-btn" @click="openAdjust(member)">Adjust Balance</button>
                     </div>
 
-                    <!-- Adjust Panel -->
                     <div v-if="editingId === member.id" class="adjust-panel">
                         <div class="adjust-row">
                             <div class="field">
@@ -117,22 +128,22 @@ function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFrac
                             </div>
                         </div>
                         <div class="adjust-btns">
-                            <button class="save-btn" @click="saveAdjust">Save</button>
+                            <button class="save-btn" @click="saveAdjust" :disabled="adjLoading">
+                                {{ adjLoading ? 'Saving…' : 'Save' }}
+                            </button>
                             <button class="cancel-btn" @click="editingId = null">Cancel</button>
                         </div>
                     </div>
                 </div>
-
                 <div v-if="!filtered.length" class="empty">No members found.</div>
             </div>
-
         </div>
     </AdminLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 800px;
+    width: 100%;
 }
 
 .page-header {
@@ -183,6 +194,17 @@ function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFrac
     margin: 0;
 }
 
+.error-box {
+    background: var(--err-bg);
+    border: 0.5px solid var(--err-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--err-txt);
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
+    margin-bottom: 1rem;
+}
+
 .search-wrap {
     margin-bottom: 1.25rem;
 }
@@ -207,6 +229,13 @@ function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFrac
 
 .search-input::placeholder {
     color: var(--placeholder);
+}
+
+.loading {
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 2rem 0;
 }
 
 .members-list {
@@ -404,8 +433,14 @@ function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFrac
     transition: background 0.15s;
 }
 
-.save-btn:hover {
+.save-btn:hover:not(:disabled) {
     background: var(--accent-hover);
+}
+
+.save-btn:disabled {
+    background: var(--btn-dis-bg);
+    color: var(--btn-dis-txt);
+    cursor: not-allowed;
 }
 
 .cancel-btn {

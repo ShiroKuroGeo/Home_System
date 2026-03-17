@@ -1,53 +1,52 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import AdminLayout from '../../components/AdminLayout.vue'
 import RequestBadge from '../../components/RequestBadge.vue'
-
-interface Loan {
-    id: number
-    user: string
-    amount: number
-    interest: number
-    totalDue: number
-    paid: number
-    status: string
-    startDate: string
-    dueDate: string
-}
+import api from '../../hooks/useApi'
 
 const filterStatus = ref('All')
+const fetching = ref(true)
+const error = ref('')
+const loans = ref<any[]>([])
 
-const loans = ref<Loan[]>([
-    { id: 1, user: 'Ana', amount: 2000, interest: 5, totalDue: 2100, paid: 2100, status: 'Completed', startDate: '2025-02-01', dueDate: '2025-03-01' },
-    { id: 2, user: 'John', amount: 3000, interest: 5, totalDue: 3150, paid: 500, status: 'Active', startDate: '2025-03-01', dueDate: '2025-04-01' },
-    { id: 3, user: 'Maria', amount: 1500, interest: 5, totalDue: 1575, paid: 800, status: 'Active', startDate: '2025-03-05', dueDate: '2025-04-05' },
-    { id: 4, user: 'Pedro', amount: 2500, interest: 5, totalDue: 2625, paid: 0, status: 'Pending', startDate: '2025-03-15', dueDate: '2025-04-15' },
-    { id: 5, user: 'Ana', amount: 1000, interest: 5, totalDue: 1050, paid: 1050, status: 'Completed', startDate: '2025-01-01', dueDate: '2025-02-01' },
-])
+const filtered = computed(() =>
+    filterStatus.value === 'All' ? loans.value : loans.value.filter(l => l.status === filterStatus.value)
+)
 
-const filtered = computed(() => filterStatus.value === 'All' ? loans.value : loans.value.filter(l => l.status === filterStatus.value))
+const totalActive = computed(() => loans.value.filter(l => l.status === 'active').length)
+const totalLoanOut = computed(() => loans.value.filter(l => l.status === 'active').reduce((s, l) => s + Number(l.remaining_balance), 0))
+const totalCollected = computed(() => loans.value.reduce((s, l) => s + Number(l.total_paid), 0))
 
-const totalActive = computed(() => loans.value.filter(l => l.status === 'Active').length)
-const totalLoanOut = computed(() => loans.value.filter(l => l.status === 'Active').reduce((s, l) => s + l.totalDue, 0))
-const totalCollected = computed(() => loans.value.reduce((s, l) => s + l.paid, 0))
+function fmt(n: number) { return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
+function pct(loan: any) { return Number(loan.total_due) > 0 ? Math.round((Number(loan.total_paid) / Number(loan.total_due)) * 100) : 0 }
+function remaining(loan: any) { return Number(loan.total_due) - Number(loan.total_paid) }
 
-function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
-function pct(loan: Loan) { return Math.round((loan.paid / loan.totalDue) * 100) }
-function remaining(loan: Loan) { return loan.totalDue - loan.paid }
+async function fetchLoans() {
+    fetching.value = true
+    error.value = ''
+    try {
+        const res = await api.get('/loans')
+        loans.value = res.data
+    } catch {
+        error.value = 'Failed to load loans.'
+    } finally {
+        fetching.value = false
+    }
+}
+
+onMounted(fetchLoans)
 </script>
 
 <template>
     <AdminLayout>
         <div class="page">
-
             <div class="page-header">
-                <div>
-                    <h1 class="page-title">Loans</h1>
-                    <p class="page-sub">All family loan records</p>
-                </div>
+                <h1 class="page-title">Loans</h1>
+                <p class="page-sub">All family loan records</p>
             </div>
 
-            <!-- Summary -->
+            <div v-if="error" class="error-box">{{ error }}</div>
+
             <div class="stats-row">
                 <div class="stat-card danger">
                     <p class="s-label">ACTIVE LOANS</p>
@@ -63,20 +62,19 @@ function remaining(loan: Loan) { return loan.totalDue - loan.paid }
                 </div>
             </div>
 
-            <!-- Filters -->
             <div class="filters">
-                <button v-for="s in ['All', 'Pending', 'Active', 'Completed', 'Rejected']" :key="s" class="filter-btn" :class="{ active: filterStatus === s }" @click="filterStatus = s">{{ s }}</button>
+                <button v-for="s in ['All', 'pending', 'active', 'completed', 'rejected']" :key="s" class="filter-btn" :class="{ active: filterStatus === s }" @click="filterStatus = s">{{ s }}</button>
             </div>
 
-            <!-- Loans List -->
-            <div class="loans-list">
+            <div v-if="fetching" class="loading">Loading loans…</div>
+            <div v-else class="loans-list">
                 <div v-for="loan in filtered" :key="loan.id" class="loan-card">
                     <div class="loan-top">
                         <div class="loan-user-info">
-                            <div class="avatar">{{ loan.user[0] }}</div>
+                            <div class="avatar">{{ loan.user?.name?.[0] ?? '?' }}</div>
                             <div>
-                                <p class="loan-user">{{ loan.user }}</p>
-                                <p class="loan-dates">{{ loan.startDate }} → {{ loan.dueDate }}</p>
+                                <p class="loan-user">{{ loan.user?.name ?? '—' }}</p>
+                                <p class="loan-dates">{{ loan.created_at?.split('T')[0] }} → {{ loan.due_date ?? 'No due date' }}</p>
                             </div>
                         </div>
                         <RequestBadge :status="loan.status" />
@@ -88,22 +86,19 @@ function remaining(loan: Loan) { return loan.totalDue - loan.paid }
                             <p class="amt-val">{{ fmt(loan.amount) }}</p>
                         </div>
                         <div class="amt-item">
-                            <p class="amt-label">INTEREST {{ loan.interest }}%</p>
-                            <p class="amt-val">{{ fmt(loan.amount * loan.interest / 100) }}</p>
+                            <p class="amt-label">INTEREST {{ loan.interest_rate }}%</p>
+                            <p class="amt-val">{{ fmt(loan.interest_amount) }}</p>
                         </div>
                         <div class="amt-item">
                             <p class="amt-label">TOTAL DUE</p>
-                            <p class="amt-val accent">{{ fmt(loan.totalDue) }}</p>
+                            <p class="amt-val accent">{{ fmt(loan.total_due) }}</p>
                         </div>
                         <div class="amt-item">
                             <p class="amt-label">REMAINING</p>
-                            <p class="amt-val" :style="{ color: remaining(loan) > 0 ? 'var(--danger)' : 'var(--success)' }">
-                                {{ fmt(remaining(loan)) }}
-                            </p>
+                            <p class="amt-val" :style="{ color: remaining(loan) > 0 ? 'var(--danger)' : 'var(--success)' }">{{ fmt(remaining(loan)) }}</p>
                         </div>
                     </div>
 
-                    <!-- Progress -->
                     <div class="prog-wrap">
                         <div class="prog-bar">
                             <div class="prog-fill" :style="{ width: pct(loan) + '%' }" />
@@ -111,17 +106,15 @@ function remaining(loan: Loan) { return loan.totalDue - loan.paid }
                         <span class="prog-pct">{{ pct(loan) }}% paid</span>
                     </div>
                 </div>
-
                 <div v-if="!filtered.length" class="empty">No loans found.</div>
             </div>
-
         </div>
     </AdminLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 800px;
+    width: 100%;
 }
 
 .page-header {
@@ -141,6 +134,17 @@ function remaining(loan: Loan) { return loan.totalDue - loan.paid }
     font-size: 12px;
     color: var(--text-muted);
     margin: 0;
+}
+
+.error-box {
+    background: var(--err-bg);
+    border: 0.5px solid var(--err-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--err-txt);
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
+    margin-bottom: 1rem;
 }
 
 .stats-row {
@@ -225,6 +229,13 @@ function remaining(loan: Loan) { return loan.totalDue - loan.paid }
     border-color: var(--accent);
     color: var(--accent);
     background: var(--hover-bg);
+}
+
+.loading {
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 2rem 0;
 }
 
 .loans-list {

@@ -16,7 +16,7 @@ import AdminSidebar from '../components/AdminSidebar.vue'
     display: flex;
     min-height: 100vh;
     background: var(--bg);
-    font-family: 'Syne', sans-serif;
+    font-family: 'Rajdhani', sans-serif;
 }
 
 .main {

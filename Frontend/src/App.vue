@@ -12,7 +12,8 @@ const theme = useThemeStore()
 </template>
 
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap');
+/* @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap'); */
+@import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&family=Fira+Code:wght@400;500&display=swap');
 
 *,
 *::before,
@@ -22,7 +23,6 @@ const theme = useThemeStore()
     padding: 0;
 }
 
-/* ─── GLOBAL THEME VARIABLES ─── */
 .dark {
     --bg: #080808;
     --card-bg: #101010;

@@ -39,7 +39,7 @@ defineProps<{
 }
 
 .stat-label {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 10px;
     letter-spacing: 0.1em;
     color: var(--label);
@@ -67,7 +67,7 @@ defineProps<{
 }
 
 .stat-sub {
-    font-family: 'DM Mono', monospace;
+    font-family: 'Rajdhani', sans-serif;
     font-size: 11px;
     color: var(--text-muted);
     margin: 0;

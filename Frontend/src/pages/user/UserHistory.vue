@@ -1,48 +1,55 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import UserLayout from '../../components/UserLayout.vue'
 import TransactionItem from '../../components/TransactionItem.vue'
+import api from '../../hooks/useApi'
 
 const filterType = ref<'all' | 'in' | 'out'>('all')
-const filterCat = ref('All')
+const filterSrc = ref('all')
+const fetching = ref(true)
+const error = ref('')
+const transactions = ref<any[]>([])
+const totalIn = ref(0)
+const totalOut = ref(0)
+const net = ref(0)
 
-const transactions = ref([
-    { type: 'in' as const, description: 'Salary', amount: 5000, date: '2025-03-01', category: 'Salary & Income' },
-    { type: 'in' as const, description: 'Budget Approved', amount: 1000, date: '2025-03-05', category: 'Budget' },
-    { type: 'out' as const, description: 'Food Expense', amount: 200, date: '2025-03-05', category: 'Food' },
-    { type: 'in' as const, description: 'Cash In', amount: 500, date: '2025-03-08', category: 'Cash In' },
-    { type: 'out' as const, description: 'Transport', amount: 100, date: '2025-03-09', category: 'Transport' },
-    { type: 'out' as const, description: 'Loan Payment', amount: 300, date: '2025-03-10', category: 'Loan' },
-    { type: 'out' as const, description: 'School supplies', amount: 120, date: '2025-03-12', category: 'School' },
-    { type: 'in' as const, description: 'Loan Approved', amount: 1500, date: '2025-03-13', category: 'Loan' },
-    { type: 'out' as const, description: 'Globe load', amount: 50, date: '2025-03-14', category: 'Load & Data' },
-    { type: 'out' as const, description: 'Jollibee', amount: 180, date: '2025-03-15', category: 'Food' },
-])
-
-const categories = computed(() => ['All', ...new Set(transactions.value.map(t => t.category))])
+const SOURCES = ['all', 'budget_request', 'loan', 'loan_payment', 'cash_in', 'expense', 'manual']
 
 const filtered = computed(() => transactions.value.filter(t => {
     const typeMatch = filterType.value === 'all' || t.type === filterType.value
-    const catMatch = filterCat.value === 'All' || t.category === filterCat.value
-    return typeMatch && catMatch
+    const srcMatch = filterSrc.value === 'all' || t.source === filterSrc.value
+    return typeMatch && srcMatch
 }))
 
-const totalIn = computed(() => filtered.value.filter(t => t.type === 'in').reduce((s, t) => s + t.amount, 0))
-const totalOut = computed(() => filtered.value.filter(t => t.type === 'out').reduce((s, t) => s + t.amount, 0))
+function fmt(n: number) { return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
 
-function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
+async function fetchTransactions() {
+    fetching.value = true
+    error.value = ''
+    try {
+        const res = await api.get('/transactions')
+        transactions.value = res.data.transactions
+        totalIn.value = res.data.total_in
+        totalOut.value = res.data.total_out
+        net.value = res.data.net
+    } catch {
+        error.value = 'Failed to load transactions.'
+    } finally {
+        fetching.value = false
+    }
+}
+
+onMounted(fetchTransactions)
 </script>
 
 <template>
     <UserLayout>
         <div class="page">
-
             <div class="page-header">
                 <h1 class="page-title">Transaction History</h1>
                 <p class="page-sub">Full record of all your transactions</p>
             </div>
 
-            <!-- Totals -->
             <div class="summary-row">
                 <div class="summary-card success">
                     <p class="s-label">TOTAL IN</p>
@@ -52,37 +59,36 @@ function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFrac
                     <p class="s-label">TOTAL OUT</p>
                     <p class="s-val">{{ fmt(totalOut) }}</p>
                 </div>
-                <div class="summary-card" :class="totalIn - totalOut >= 0 ? 'success' : 'danger'">
+                <div class="summary-card" :class="net >= 0 ? 'success' : 'danger'">
                     <p class="s-label">NET</p>
-                    <p class="s-val">{{ fmt(Math.abs(totalIn - totalOut)) }}</p>
+                    <p class="s-val">{{ fmt(Math.abs(net)) }}</p>
                 </div>
             </div>
 
-            <!-- Filters -->
             <div class="filters">
                 <div class="filter-group">
                     <button class="filter-btn" :class="{ active: filterType === 'all' }" @click="filterType = 'all'">All</button>
                     <button class="filter-btn" :class="{ active: filterType === 'in' }" @click="filterType = 'in'">Cash In</button>
                     <button class="filter-btn" :class="{ active: filterType === 'out' }" @click="filterType = 'out'">Cash Out</button>
                 </div>
-                <select v-model="filterCat" class="cat-select">
-                    <option v-for="cat in categories" :key="cat">{{ cat }}</option>
+                <select v-model="filterSrc" class="cat-select">
+                    <option v-for="s in SOURCES" :key="s" :value="s">{{ s === 'all' ? 'All Sources' : s.replace('_', ' ') }}</option>
                 </select>
             </div>
 
-            <!-- List -->
-            <div class="txn-card">
-                <TransactionItem v-for="(txn, i) in filtered" :key="i" :type="txn.type" :description="txn.description" :amount="txn.amount" :date="txn.date" :category="txn.category" />
+            <div v-if="fetching" class="loading">Loading transactions…</div>
+            <div v-else-if="error" class="error-box">{{ error }}</div>
+            <div v-else class="txn-card">
+                <TransactionItem v-for="txn in filtered" :key="txn.id" :type="txn.type" :description="txn.description" :amount="txn.amount" :date="txn.date" :category="txn.source" />
                 <div v-if="!filtered.length" class="empty">No transactions found.</div>
             </div>
-
         </div>
     </UserLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 700px;
+    width: 100%;
 }
 
 .page-header {
@@ -196,6 +202,23 @@ function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFrac
     color: var(--text);
     outline: none;
     cursor: pointer;
+}
+
+.loading {
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 2rem 0;
+}
+
+.error-box {
+    background: var(--err-bg);
+    border: 0.5px solid var(--err-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--err-txt);
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
 }
 
 .txn-card {

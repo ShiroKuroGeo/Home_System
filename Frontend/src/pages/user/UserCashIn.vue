@@ -1,48 +1,63 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import UserLayout from '../../components/UserLayout.vue'
 import RequestBadge from '../../components/RequestBadge.vue'
+import api from '../../hooks/useApi'
 
 const FIXED_AMOUNTS = [10, 50, 100, 500, 1000]
 const selected = ref<number | null>(null)
 const loading = ref(false)
+const fetching = ref(true)
 const submitted = ref(false)
-
-const history = ref([
-    { id: 1, amount: 500, status: 'Approved', date: '2025-03-14' },
-    { id: 2, amount: 1000, status: 'Pending', date: '2025-03-15' },
-    { id: 3, amount: 100, status: 'Approved', date: '2025-03-10' },
-])
+const error = ref('')
+const history = ref<any[]>([])
 
 function fmt(n: number) {
-    return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 })
+    return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 })
 }
 
-function submit() {
+async function fetchHistory() {
+    fetching.value = true
+    try {
+        const res = await api.get('/cash-ins')
+        history.value = res.data
+    } catch {
+        error.value = 'Failed to load history.'
+    } finally {
+        fetching.value = false
+    }
+}
+
+async function submit() {
     if (!selected.value) return
     loading.value = true
-    setTimeout(() => {
-        history.value.unshift({ id: Date.now(), amount: selected.value!, status: 'Pending', date: new Date().toLocaleDateString('en-CA') })
+    error.value = ''
+    try {
+        await api.post('/cash-ins', { amount: selected.value })
         selected.value = null
-        loading.value = false
         submitted.value = true
         setTimeout(() => submitted.value = false, 3000)
-    }, 800)
+        await fetchHistory()
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Failed to submit cash-in.'
+    } finally {
+        loading.value = false
+    }
 }
+
+onMounted(fetchHistory)
 </script>
 
 <template>
     <UserLayout>
         <div class="page">
-
             <div class="page-header">
                 <h1 class="page-title">Cash In</h1>
                 <p class="page-sub">Select a fixed amount to deposit into the system</p>
             </div>
 
-            <div v-if="submitted" class="success-box">
-                Cash-in request submitted! Admin will confirm your deposit.
-            </div>
+            <div v-if="submitted" class="success-box">Cash-in request submitted! Admin will confirm your deposit.</div>
+            <div v-if="error" class="error-box">{{ error }}</div>
 
             <div class="card">
                 <p class="card-title">Select Amount</p>
@@ -51,41 +66,39 @@ function submit() {
                         {{ fmt(amt) }}
                     </button>
                 </div>
-
                 <div v-if="selected" class="selected-preview">
                     <p class="preview-label">SELECTED AMOUNT</p>
                     <p class="preview-amount">{{ fmt(selected) }}</p>
                 </div>
-
                 <button class="btn" @click="submit" :disabled="!selected || loading">
                     <span v-if="loading" class="spinner" />
                     {{ loading ? 'Submitting…' : selected ? `Cash In ${fmt(selected)}` : 'Select an amount' }}
                 </button>
-
                 <p class="hint">Admin must confirm your physical cash deposit before it reflects in the system</p>
             </div>
 
             <div class="section">
                 <p class="section-label">CASH-IN HISTORY</p>
-                <div class="requests-list">
+                <div v-if="fetching" class="empty">Loading…</div>
+                <div v-else class="requests-list">
                     <div v-for="item in history" :key="item.id" class="request-row">
                         <div class="req-info">
                             <p class="req-reason">Cash Deposit</p>
-                            <p class="req-date">{{ item.date }}</p>
+                            <p class="req-date">{{ item.created_at?.split('T')[0] }}</p>
                         </div>
                         <p class="req-amount">{{ fmt(item.amount) }}</p>
                         <RequestBadge :status="item.status" />
                     </div>
+                    <div v-if="!history.length" class="empty">No cash-in records yet.</div>
                 </div>
             </div>
-
         </div>
     </UserLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 640px;
+    width: 100%;
 }
 
 .page-header {
@@ -115,6 +128,17 @@ function submit() {
     color: #4ade80;
     font-family: 'DM Mono', monospace;
     font-size: 13px;
+    margin-bottom: 1.25rem;
+}
+
+.error-box {
+    background: var(--err-bg);
+    border: 0.5px solid var(--err-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--err-txt);
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
     margin-bottom: 1.25rem;
 }
 
@@ -150,7 +174,7 @@ function submit() {
     font-family: 'Syne', sans-serif;
     color: var(--text);
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s, color 0.15s;
+    transition: border-color 0.15s, color 0.15s;
 }
 
 .amount-btn:hover {
@@ -286,5 +310,13 @@ function submit() {
     font-size: 13px;
     font-weight: 500;
     color: var(--success);
+}
+
+.empty {
+    padding: 1.5rem;
+    text-align: center;
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--text-muted);
 }
 </style>

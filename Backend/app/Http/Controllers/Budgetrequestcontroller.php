@@ -96,7 +96,6 @@ class BudgetRequestController extends Controller
         DB::transaction(function () use ($budgetRequest, $request) {
             $user = $budgetRequest->user;
 
-            // Update request
             $budgetRequest->update([
                 'status' => BudgetRequest::STATUS_APPROVED,
                 'reviewed_by' => $request->user()->id,
@@ -104,9 +103,17 @@ class BudgetRequestController extends Controller
                 'reviewed_at' => now(),
             ]);
 
-            // Add to user balance
             $newBalance = $user->balance + $budgetRequest->amount;
             $user->update(['balance' => $newBalance]);
+
+            $currentTomax = Tomax::current();
+
+            Tomax::create([
+                'amount' => $currentTomax - $budgetRequest->amount,
+                'previous_amount' => $currentTomax,
+                'reason' => "Budget approved for {$user->name}: {$budgetRequest->reason}",
+                'updated_by' => $request->user()->id,
+            ]);
 
             // Record transaction
             Transaction::create([

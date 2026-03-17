@@ -1,167 +1,171 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import AdminLayout from '../../components/AdminLayout.vue'
+import api from '../../hooks/useApi'
 
-const tomax = ref(10000)
-const newAmount = ref<number | null>(null)
-const reason = ref('')
-const loading = ref(false)
-const submitted = ref(false)
-const error = ref('')
-
+const tomax = ref(0)
 const maxBudget = computed(() => tomax.value * 0.10)
 const maxLoan = computed(() => tomax.value * 0.30)
 const maxEmerg = computed(() => tomax.value * 0.05)
+const newAmount = ref<number | null>(null)
+const reason = ref('')
+const loading = ref(false)
+const fetching = ref(true)
+const submitted = ref(false)
+const error = ref('')
+const history = ref<any[]>([])
 
-const history = ref([
-    { id: 1, oldVal: 8000, newVal: 10000, diff: 2000, reason: 'Family contribution', date: '2025-03-01', by: 'Admin' },
-    { id: 2, oldVal: 10000, newVal: 8000, diff: -2000, reason: 'Budget approved x3', date: '2025-03-05', by: 'Admin' },
-    { id: 3, oldVal: 8000, newVal: 10000, diff: 2000, reason: 'Cash in from members', date: '2025-03-10', by: 'Admin' },
-])
+function fmt(n: number) { return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
 
-function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
-
-function update() {
+async function fetchTomax() {
+    fetching.value = true
     error.value = ''
-    if (!newAmount.value || newAmount.value <= 0) { error.value = 'Please enter a valid Tomax amount.'; return }
-    if (!reason.value.trim()) { error.value = 'Please enter a reason for this update.'; return }
+    try {
+        const [currentRes, historyRes] = await Promise.all([
+            api.get('/tomax'),
+            api.get('/tomax/history'),
+        ])
+        tomax.value = currentRes.data.amount
+        history.value = historyRes.data
+    } catch {
+        error.value = 'Failed to load Tomax.'
+    } finally {
+        fetching.value = false
+    }
+}
+
+async function update() {
+    error.value = ''
+    if (!newAmount.value || newAmount.value <= 0) { error.value = 'Please enter a valid amount.'; return }
+    if (!reason.value.trim()) { error.value = 'Please enter a reason.'; return }
 
     loading.value = true
-    setTimeout(() => {
-        const old = tomax.value
-        history.value.unshift({
-            id: Date.now(), oldVal: old, newVal: newAmount.value!,
-            diff: newAmount.value! - old, reason: reason.value,
-            date: new Date().toLocaleDateString('en-CA'), by: 'Admin'
-        })
-        tomax.value = newAmount.value!
+    try {
+        await api.post('/tomax', { amount: newAmount.value, reason: reason.value })
         newAmount.value = null
         reason.value = ''
-        loading.value = false
         submitted.value = true
         setTimeout(() => submitted.value = false, 3000)
-    }, 700)
+        await fetchTomax()
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Failed to update Tomax.'
+    } finally {
+        loading.value = false
+    }
 }
 
 function quickAdd(amount: number) {
     newAmount.value = tomax.value + amount
 }
+
+onMounted(fetchTomax)
 </script>
 
 <template>
     <AdminLayout>
         <div class="page">
-
             <div class="page-header">
-                <div>
-                    <h1 class="page-title">Tomax Control</h1>
-                    <p class="page-sub">Total Maximum — the master fund of the system</p>
-                </div>
+                <h1 class="page-title">Tomax Control</h1>
+                <p class="page-sub">Total Maximum — the master fund of the system</p>
             </div>
 
-            <!-- Current Tomax -->
-            <div class="tomax-hero">
-                <p class="hero-label">CURRENT TOMAX</p>
-                <p class="hero-val">{{ fmt(tomax) }}</p>
-                <p class="hero-sub">All limits are calculated from this amount</p>
-            </div>
+            <div v-if="error" class="error-box">{{ error }}</div>
+            <div v-if="fetching" class="loading">Loading…</div>
 
-            <!-- Limits Breakdown -->
-            <div class="limits-grid">
-                <div class="limit-card budget">
-                    <p class="lc-label">BUDGET LIMIT</p>
-                    <p class="lc-formula">Tomax × 10%</p>
-                    <p class="lc-val">{{ fmt(maxBudget) }}</p>
-                    <p class="lc-desc">Max per budget request</p>
-                </div>
-                <div class="limit-card loan">
-                    <p class="lc-label">LOAN LIMIT</p>
-                    <p class="lc-formula">Tomax × 30%</p>
-                    <p class="lc-val">{{ fmt(maxLoan) }}</p>
-                    <p class="lc-desc">Max per loan request</p>
-                </div>
-                <div class="limit-card emerg">
-                    <p class="lc-label">EMERGENCY LIMIT</p>
-                    <p class="lc-formula">Tomax × 5%</p>
-                    <p class="lc-val">{{ fmt(maxEmerg) }}</p>
-                    <p class="lc-desc">Max emergency request</p>
-                </div>
-            </div>
-
-            <div v-if="submitted" class="success-box">Tomax updated successfully!</div>
-
-            <!-- Update Form -->
-            <div class="card">
-                <p class="card-title">Update Tomax</p>
-                <div v-if="error" class="error-box">{{ error }}</div>
-
-                <p class="quick-label">QUICK ADJUST</p>
-                <div class="quick-grid">
-                    <button v-for="amt in [500, 1000, 2000, 5000]" :key="amt" class="quick-btn" @click="quickAdd(amt)">+{{ fmt(amt) }}</button>
+            <template v-else>
+                <div class="tomax-hero">
+                    <p class="hero-label">CURRENT TOMAX</p>
+                    <p class="hero-val">{{ fmt(tomax) }}</p>
+                    <p class="hero-sub">All limits are calculated from this amount</p>
                 </div>
 
-                <div class="field">
-                    <label class="label">NEW TOMAX AMOUNT (₱)</label>
-                    <input v-model="newAmount" class="input" type="number" :placeholder="`Current: ${fmt(tomax)}`" min="1" />
-                </div>
-
-                <div class="field">
-                    <label class="label">REASON FOR UPDATE</label>
-                    <textarea v-model="reason" class="input textarea" placeholder="e.g. Monthly contribution, cash deposit…" rows="2" />
-                </div>
-
-                <!-- Preview -->
-                <div v-if="newAmount && newAmount > 0" class="preview">
-                    <div class="preview-row">
-                        <span class="prev-label">Current Tomax</span>
-                        <span class="prev-val">{{ fmt(tomax) }}</span>
+                <div class="limits-grid">
+                    <div class="limit-card budget">
+                        <p class="lc-label">BUDGET LIMIT</p>
+                        <p class="lc-formula">Tomax × 10%</p>
+                        <p class="lc-val">{{ fmt(maxBudget) }}</p>
+                        <p class="lc-desc">Max per budget request</p>
                     </div>
-                    <div class="preview-row">
-                        <span class="prev-label">New Tomax</span>
-                        <span class="prev-val accent">{{ fmt(newAmount) }}</span>
+                    <div class="limit-card loan">
+                        <p class="lc-label">LOAN LIMIT</p>
+                        <p class="lc-formula">Tomax × 30%</p>
+                        <p class="lc-val">{{ fmt(maxLoan) }}</p>
+                        <p class="lc-desc">Max per loan request</p>
                     </div>
-                    <div class="preview-row">
-                        <span class="prev-label">Difference</span>
-                        <span class="prev-val" :style="{ color: newAmount - tomax >= 0 ? 'var(--success)' : 'var(--danger)' }">
-                            {{ newAmount - tomax >= 0 ? '+' : '' }}{{ fmt(newAmount - tomax) }}
-                        </span>
+                    <div class="limit-card emerg">
+                        <p class="lc-label">EMERGENCY LIMIT</p>
+                        <p class="lc-formula">Tomax × 5%</p>
+                        <p class="lc-val">{{ fmt(maxEmerg) }}</p>
+                        <p class="lc-desc">Max emergency request</p>
                     </div>
                 </div>
 
-                <button class="btn" @click="update" :disabled="loading">
-                    <span v-if="loading" class="spinner" />
-                    {{ loading ? 'Updating…' : 'Update Tomax' }}
-                </button>
-            </div>
+                <div v-if="submitted" class="success-box">Tomax updated successfully!</div>
 
-            <!-- History -->
-            <div class="section">
-                <p class="section-label">TOMAX HISTORY</p>
-                <div class="history-list">
-                    <div v-for="h in history" :key="h.id" class="history-row">
-                        <div class="h-info">
-                            <p class="h-reason">{{ h.reason }}</p>
-                            <p class="h-meta">{{ h.date }} · by {{ h.by }}</p>
+                <div class="card">
+                    <p class="card-title">Update Tomax</p>
+
+                    <p class="quick-label">QUICK ADJUST</p>
+                    <div class="quick-grid">
+                        <button v-for="amt in [500, 1000, 2000, 5000]" :key="amt" class="quick-btn" @click="quickAdd(amt)">
+                            +{{ fmt(amt) }}
+                        </button>
+                    </div>
+
+                    <div class="field">
+                        <label class="label">NEW TOMAX AMOUNT (₱)</label>
+                        <input v-model="newAmount" class="input" type="number" :placeholder="`Current: ${fmt(tomax)}`" min="1" />
+                    </div>
+                    <div class="field">
+                        <label class="label">REASON FOR UPDATE</label>
+                        <textarea v-model="reason" class="input textarea" placeholder="e.g. Monthly contribution, cash deposit…" rows="2" />
+                    </div>
+
+                    <div v-if="newAmount && newAmount > 0" class="preview">
+                        <div class="preview-row"><span class="prev-label">Current Tomax</span><span class="prev-val">{{ fmt(tomax) }}</span></div>
+                        <div class="preview-row"><span class="prev-label">New Tomax</span><span class="prev-val accent">{{ fmt(newAmount) }}</span></div>
+                        <div class="preview-row">
+                            <span class="prev-label">Difference</span>
+                            <span class="prev-val" :style="{ color: newAmount - tomax >= 0 ? 'var(--success)' : 'var(--danger)' }">
+                                {{ newAmount - tomax >= 0 ? '+' : '' }}{{ fmt(newAmount - tomax) }}
+                            </span>
                         </div>
-                        <div class="h-vals">
-                            <p class="h-old">{{ fmt(h.oldVal) }}</p>
-                            <span class="h-arrow">→</span>
-                            <p class="h-new">{{ fmt(h.newVal) }}</p>
+                    </div>
+
+                    <button class="btn" @click="update" :disabled="loading">
+                        <span v-if="loading" class="spinner" />
+                        {{ loading ? 'Updating…' : 'Update Tomax' }}
+                    </button>
+                </div>
+
+                <div class="section">
+                    <p class="section-label">TOMAX HISTORY</p>
+                    <div class="history-list">
+                        <div v-for="h in history" :key="h.id" class="history-row">
+                            <div class="h-info">
+                                <p class="h-reason">{{ h.reason }}</p>
+                                <p class="h-meta">{{ h.created_at?.split('T')[0] }} · by {{ h.updated_by?.name ?? 'Admin' }}</p>
+                            </div>
+                            <div class="h-vals">
+                                <p class="h-old">{{ fmt(h.previous_amount) }}</p>
+                                <span class="h-arrow">→</span>
+                                <p class="h-new">{{ fmt(h.amount) }}</p>
+                            </div>
+                            <p class="h-diff" :style="{ color: (h.amount - h.previous_amount) >= 0 ? 'var(--success)' : 'var(--danger)' }">
+                                {{ (h.amount - h.previous_amount) >= 0 ? '+' : '' }}{{ fmt(h.amount - h.previous_amount) }}
+                            </p>
                         </div>
-                        <p class="h-diff" :style="{ color: h.diff >= 0 ? 'var(--success)' : 'var(--danger)' }">
-                            {{ h.diff >= 0 ? '+' : '' }}{{ fmt(h.diff) }}
-                        </p>
+                        <div v-if="!history.length" class="empty">No history yet.</div>
                     </div>
                 </div>
-            </div>
-
+            </template>
         </div>
     </AdminLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 700px;
+    width: 100%;
 }
 
 .page-header {
@@ -181,6 +185,24 @@ function quickAdd(amount: number) {
     font-size: 12px;
     color: var(--text-muted);
     margin: 0;
+}
+
+.error-box {
+    background: var(--err-bg);
+    border: 0.5px solid var(--err-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    color: var(--err-txt);
+    font-size: 13px;
+    font-family: 'DM Mono', monospace;
+    margin-bottom: 1rem;
+}
+
+.loading {
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 2rem 0;
 }
 
 .tomax-hero {
@@ -292,17 +314,6 @@ function quickAdd(amount: number) {
     font-family: 'DM Mono', monospace;
     font-size: 13px;
     margin-bottom: 1.25rem;
-}
-
-.error-box {
-    background: var(--err-bg);
-    border: 0.5px solid var(--err-border);
-    border-radius: 10px;
-    padding: 12px 14px;
-    color: var(--err-txt);
-    font-size: 13px;
-    font-family: 'DM Mono', monospace;
-    margin-bottom: 14px;
 }
 
 .card {
@@ -539,5 +550,13 @@ function quickAdd(amount: number) {
     font-weight: 700;
     min-width: 70px;
     text-align: right;
+}
+
+.empty {
+    padding: 2rem;
+    text-align: center;
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--text-muted);
 }
 </style>

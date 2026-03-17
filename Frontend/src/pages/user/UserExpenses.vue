@@ -1,73 +1,92 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import UserLayout from '../../components/UserLayout.vue'
+import api from '../../hooks/useApi'
 
-const CATEGORIES = ['Food', 'Transport', 'Load & Data', 'Shopping', 'Bills', 'Medicine', 'School', 'Snacks', 'Other']
+const CATEGORIES = ['food', 'transport', 'load_data', 'shopping', 'bills', 'medicine', 'school', 'snacks', 'other']
+const CAT_LABELS: Record<string, string> = { food: 'Food', transport: 'Transport', load_data: 'Load & Data', shopping: 'Shopping', bills: 'Bills', medicine: 'Medicine', school: 'School', snacks: 'Snacks', other: 'Other' }
 
 const desc = ref('')
 const amount = ref<number | null>(null)
-const category = ref('Food')
-const date = ref(new Date().toLocaleDateString('en-CA'))
+const category = ref('food')
+const date = ref(new Date().toISOString().split('T')[0])
 const error = ref('')
+const fetching = ref(true)
+const loading = ref(false)
 const editingId = ref<number | null>(null)
+const expenses = ref<any[]>([])
 
-const expenses = ref([
-    { id: 1, desc: 'Jollibee', amount: 180, category: 'Food', date: '2025-03-15' },
-    { id: 2, desc: 'Jeep fare', amount: 30, category: 'Transport', date: '2025-03-15' },
-    { id: 3, desc: 'Globe load', amount: 50, category: 'Load & Data', date: '2025-03-14' },
-    { id: 4, desc: 'Biogesic', amount: 45, category: 'Medicine', date: '2025-03-13' },
-    { id: 5, desc: 'School supplies', amount: 120, category: 'School', date: '2025-03-12' },
-])
-
-const total = computed(() => expenses.value.reduce((s, e) => s + e.amount, 0))
-
+const total = computed(() => expenses.value.reduce((s, e) => s + Number(e.amount), 0))
 const byCategory = computed(() => {
     const map: Record<string, number> = {}
-    expenses.value.forEach(e => { map[e.category] = (map[e.category] || 0) + e.amount })
+    expenses.value.forEach(e => { map[e.category] = (map[e.category] || 0) + Number(e.amount) })
     return Object.entries(map).sort((a, b) => b[1] - a[1])
 })
 
-function fmt(n: number) { return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
+function fmt(n: number) { return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: 2 }) }
 
-function save() {
+async function fetchExpenses() {
+    fetching.value = true
+    try {
+        const res = await api.get('/expenses')
+        expenses.value = res.data.expenses
+    } catch {
+        error.value = 'Failed to load expenses.'
+    } finally {
+        fetching.value = false
+    }
+}
+
+async function save() {
     error.value = ''
     if (!desc.value.trim()) { error.value = 'Please enter a description.'; return }
     if (!amount.value || amount.value <= 0) { error.value = 'Please enter a valid amount.'; return }
 
-    if (editingId.value !== null) {
-        const idx = expenses.value.findIndex(e => e.id === editingId.value)
-        if (idx > -1) expenses.value[idx] = { id: editingId.value, desc: desc.value, amount: amount.value, category: category.value, date: date.value }
-        editingId.value = null
-    } else {
-        expenses.value.unshift({ id: Date.now(), desc: desc.value, amount: amount.value, category: category.value, date: date.value })
+    loading.value = true
+    try {
+        if (editingId.value) {
+            await api.put(`/expenses/${editingId.value}`, { description: desc.value, amount: amount.value, category: category.value, date: date.value })
+            editingId.value = null
+        } else {
+            await api.post('/expenses', { description: desc.value, amount: amount.value, category: category.value, date: date.value })
+        }
+        desc.value = ''; amount.value = null; category.value = 'food'; date.value = new Date().toISOString().split('T')[0]
+        await fetchExpenses()
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Failed to save expense.'
+    } finally {
+        loading.value = false
     }
-    desc.value = ''; amount.value = null; category.value = 'Food'; date.value = new Date().toLocaleDateString('en-CA')
 }
 
-function edit(e: typeof expenses.value[0]) {
-    editingId.value = e.id; desc.value = e.desc; amount.value = e.amount; category.value = e.category; date.value = e.date
+async function remove(id: number) {
+    try {
+        await api.delete(`/expenses/${id}`)
+        await fetchExpenses()
+    } catch {
+        error.value = 'Failed to delete expense.'
+    }
 }
 
-function remove(id: number) {
-    expenses.value = expenses.value.filter(e => e.id !== id)
-    if (editingId.value === id) { editingId.value = null; desc.value = ''; amount.value = null }
+function edit(e: any) {
+    editingId.value = e.id; desc.value = e.description; amount.value = e.amount; category.value = e.category; date.value = e.date
 }
 
 function cancel() {
-    editingId.value = null; desc.value = ''; amount.value = null; category.value = 'Food'; date.value = new Date().toLocaleDateString('en-CA'); error.value = ''
+    editingId.value = null; desc.value = ''; amount.value = null; category.value = 'food'; date.value = new Date().toISOString().split('T')[0]; error.value = ''
 }
+
+onMounted(fetchExpenses)
 </script>
 
 <template>
     <UserLayout>
         <div class="page">
-
             <div class="page-header">
                 <h1 class="page-title">Expenses</h1>
                 <p class="page-sub">Track where your money goes</p>
             </div>
 
-            <!-- Summary -->
             <div class="summary-row">
                 <div class="summary-card">
                     <p class="s-label">TOTAL SPENT</p>
@@ -79,60 +98,50 @@ function cancel() {
                 </div>
             </div>
 
-            <!-- By Category -->
             <div class="card" style="margin-bottom: 1.25rem;">
                 <p class="card-title">By Category</p>
                 <div class="cat-list">
                     <div v-for="[cat, total] in byCategory" :key="cat" class="cat-row">
-                        <span class="cat-name">{{ cat }}</span>
+                        <span class="cat-name">{{ CAT_LABELS[cat] ?? cat }}</span>
                         <span class="cat-amount">{{ fmt(total) }}</span>
                     </div>
+                    <div v-if="!byCategory.length" class="empty">No expenses yet.</div>
                 </div>
             </div>
 
-            <!-- Add/Edit Form -->
             <div class="card">
                 <p class="card-title">{{ editingId ? 'Edit Expense' : 'Add Expense' }}</p>
                 <div v-if="error" class="error-box">{{ error }}</div>
-
                 <div class="form-row">
-                    <div class="field">
-                        <label class="label">DESCRIPTION</label>
-                        <input v-model="desc" class="input" type="text" placeholder="e.g. Jollibee, Jeep fare…" />
-                    </div>
-                    <div class="field">
-                        <label class="label">AMOUNT (₱)</label>
-                        <input v-model="amount" class="input" type="number" placeholder="0.00" min="1" />
-                    </div>
+                    <div class="field"><label class="label">DESCRIPTION</label><input v-model="desc" class="input" type="text" placeholder="e.g. Jollibee, Jeep fare…" /></div>
+                    <div class="field"><label class="label">AMOUNT (₱)</label><input v-model="amount" class="input" type="number" placeholder="0.00" min="1" /></div>
                 </div>
-
                 <div class="form-row">
                     <div class="field">
                         <label class="label">CATEGORY</label>
                         <select v-model="category" class="input">
-                            <option v-for="cat in CATEGORIES" :key="cat">{{ cat }}</option>
+                            <option v-for="cat in CATEGORIES" :key="cat" :value="cat">{{ CAT_LABELS[cat] }}</option>
                         </select>
                     </div>
-                    <div class="field">
-                        <label class="label">DATE</label>
-                        <input v-model="date" class="input" type="date" />
-                    </div>
+                    <div class="field"><label class="label">DATE</label><input v-model="date" class="input" type="date" /></div>
                 </div>
-
                 <div class="btn-row">
-                    <button class="btn" @click="save">{{ editingId ? 'Update' : 'Add Expense' }}</button>
+                    <button class="btn" @click="save" :disabled="loading">
+                        <span v-if="loading" class="spinner" />
+                        {{ editingId ? 'Update' : 'Add Expense' }}
+                    </button>
                     <button v-if="editingId" class="btn-cancel" @click="cancel">Cancel</button>
                 </div>
             </div>
 
-            <!-- Expense List -->
             <div class="section">
                 <p class="section-label">ALL EXPENSES</p>
-                <div class="expenses-list">
+                <div v-if="fetching" class="empty">Loading…</div>
+                <div v-else class="expenses-list">
                     <div v-for="exp in expenses" :key="exp.id" class="expense-row">
                         <div class="exp-info">
-                            <p class="exp-desc">{{ exp.desc }}</p>
-                            <p class="exp-meta">{{ exp.date }} · {{ exp.category }}</p>
+                            <p class="exp-desc">{{ exp.description }}</p>
+                            <p class="exp-meta">{{ exp.date }} · {{ CAT_LABELS[exp.category] ?? exp.category }}</p>
                         </div>
                         <p class="exp-amount">{{ fmt(exp.amount) }}</p>
                         <div class="exp-actions">
@@ -143,14 +152,13 @@ function cancel() {
                     <div v-if="!expenses.length" class="empty">No expenses recorded yet.</div>
                 </div>
             </div>
-
         </div>
     </UserLayout>
 </template>
 
 <style scoped>
 .page {
-    max-width: 700px;
+    width: 100%;
 }
 
 .page-header {
@@ -298,10 +306,6 @@ function cancel() {
     border-color: var(--input-focus);
 }
 
-.input::placeholder {
-    color: var(--placeholder);
-}
-
 .btn-row {
     display: flex;
     gap: 10px;
@@ -309,6 +313,10 @@ function cancel() {
 
 .btn {
     flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
     background: var(--accent);
     color: var(--accent-text);
     border: none;
@@ -321,8 +329,14 @@ function cancel() {
     transition: background 0.15s;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
     background: var(--accent-hover);
+}
+
+.btn:disabled {
+    background: var(--btn-dis-bg);
+    color: var(--btn-dis-txt);
+    cursor: not-allowed;
 }
 
 .btn-cancel {
@@ -334,6 +348,21 @@ function cancel() {
     font-family: 'Syne', sans-serif;
     font-size: 14px;
     cursor: pointer;
+}
+
+.spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--spinner-track);
+    border-top-color: var(--accent-text);
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 .section-label {
@@ -418,7 +447,7 @@ function cancel() {
 }
 
 .empty {
-    padding: 2rem;
+    padding: 1.5rem;
     text-align: center;
     font-family: 'DM Mono', monospace;
     font-size: 12px;
